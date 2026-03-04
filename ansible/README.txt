@@ -1,0 +1,1 @@
+ansible-playbook -i hosts.txt seu_playbook.yml -e "Agente=Agent proxy=10.0.0.5 porta=10051 Redis=NO"

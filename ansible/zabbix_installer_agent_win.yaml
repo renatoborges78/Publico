@@ -1,0 +1,115 @@
+---
+- hosts: all
+  tasks:
+
+    - name: Desinstala versao antiga Windows
+      win_shell: |
+        if (Get-Service -Name 'Zabbix*')
+        {
+           zabbix_agentd.exe -x -m -c c:\zabbix\conf\zabbix_agentd.conf
+           zabbix_agentd.exe -d -m -c c:\zabbix\conf\zabbix_agentd.conf
+           $teste = Get-Service -Name 'Zabbix*'| Select DisplayName
+           net stop $teste.DisplayName
+           sleep 15
+           C:\windows\System32\sc.exe delete $teste.DisplayName
+        }
+      args:
+        chdir: C:\Zabbix\bin\
+      ignore_errors: yes
+
+
+    - name: Remove a pasta Zabbix
+      win_file:
+        path: C:\Zabbix
+        state: absent
+      ignore_errors: yes
+
+    - name: Criacao pasta zabbix
+      win_file:
+        path: "{{ item }}"
+        state: directory
+      with_items:
+       - C:\Zabbix\
+    
+    - name: Download Agent Zabbix
+      win_get_url:
+        url: https://cdn.zabbix.com/zabbix/binaries/stable/6.2/6.2.2/zabbix_agent-6.2.2-windows-amd64.zip
+        dest: C:\Zabbix\zabbix_agents.zip
+
+    - name: Descompactar Agente Zabbix
+      win_unzip:
+        src: C:\Zabbix\zabbix_agents.zip
+        dest: C:\Zabbix
+        delete_archive: yes
+
+    - name: Remove Zabbix-agent Conf
+      win_file:
+        path: C:\Zabbix\conf\zabbix_agentd.conf
+        state: absent
+
+    - name: Parametrizando Zabbix agent Conf
+      win_file:
+        path: C:\Zabbix\conf\zabbix_agentd.conf
+        state: touch
+
+    - name: Paremetrizando Zabbix-Agent Conf dados Coletor
+      win_lineinfile:
+        path: C:\Zabbix\conf\zabbix_agentd.conf
+        regex: "{{ item.regex }}"
+        line: "{{ item.line }}"
+      with_items:
+         - { regex: '^(LogFile=(.*))', line: 'LogFile=C:\Zabbix\zabbix_agentd.log' }
+         - { regex: '^(Server=(.*))', line: 'Server={{ proxy }}' }
+         - { regex: '^(ServerActive=(.*))', line: 'ServerActive={{ proxy }}' }
+         - { regex: '^(ListenPort=(.*))', line: 'ListenPort=10050' }
+         - { regex: '^(HostnameItem=(.*))', line: 'HostnameItem={{ hostname }}' }
+         - { regex: '^(HostMetadataItem=(.*))', line: 'HostMetadataItem=system.uname' }
+         - { regex: '^(Timeout=(.*))', line: 'Timeout=30' }
+         - { regex: '^(RefreshActiveChecks=(.*))', line: 'RefreshActiveChecks=300' }
+         - { regex: '^(AllowKey==(.*))', line: 'AllowKey=system.run[*]' }
+         - { regex: '^(UserParameter=tcp.established(.*))', line: 'UserParameter=tcp.established,netstat -nao | find /i "estab" /c' }
+         - { regex: '^(UserParameter=tcp.time_wait(.*))', line: 'UserParameter=tcp.time_wait,netstat -nao | find /i "time_wa" /c' }
+         - { regex: '^(UserParameter=apppool.discovery(.*))',line: 'UserParameter=apppool.discovery,powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Zabbix\conf\IIS Pool Template\get_apppool.ps1"' }
+         - { regex: '^(UserParameter=apppool.state(.*))',line: 'UserParameter=apppool.state[*],powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Zabbix\conf\IIS Pool Template\get_apppoolstate.ps1" "$1"' }
+         - { regex: '^(UserParameter=site.discovery(.*))',line: 'UserParameter=site.discovery,powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Zabbix\conf\IIS Pool Template\get_sites.ps1"' }
+         - { regex: '^(UserParameter=site.state(.*))',line: 'UserParameter=site.state[*],powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Zabbix\conf\IIS Pool Template\get_sitestate.ps1" "$1"' }
+  
+    - name: Paremetrizando Agente SqlServer
+      when:
+        - SQLSERVER == "YES"
+      win_lineinfile:
+        path: C:\Zabbix\conf\zabbix_agentd.conf
+        regex: "{{ item.regex }}"
+        line: "{{ item.line }}"
+      with_items:
+         - { regex: '^(UserParameter=discovery_mount_points,(.*))', line: 'UserParameter=discovery.mount_points, cmd /c mountvol' }
+         - { regex: '^(UserParameter=discovery.mount_points.bad_devices(.*))', line: 'UserParameter=discovery.mount_points.bad_devices, cmd /c wmic logicaldisk WHERE (MediaType!=12) get DeviceID' }
+         - { regex: '^(UserParameter=discovery_mssql_instances,(.*))', line: 'UserParameter=discovery_mssql_instances,typeperf -q | FIND "MSSQL$" | FIND "Locks(*)\Lock Requests/sec"' }
+         - { regex: '^(UserParameter=discovery_mssql_interfaces,(.*))', line: 'UserParameter=discovery_mssql_interfaces, cmd /c wmic nic get Name, NetEnabled' }
+         - { regex: '^(UserParameter=instances.discovery(.*))', line: 'UserParameter=instances.discovery,typeperf -q | FIND "MSSQL$" | FIND "Locks(*)\Lock Requests/sec"' }
+     
+    - name: Parametrizando IIS Pool
+      win_file:
+        path: C:\Zabbix\conf\IIS Pool Template
+        state: directory
+
+    - name: Incluindo template IIS Pool
+      win_copy:
+        src: "{{ item }}"
+        dest: C:\Zabbix\conf\IIS Pool Template\
+      with_items:
+       - files/win/get_apppool.ps1
+       - files/win/get_sites.ps1
+
+    - name: Ativacao do servico Agente Zabbix
+      win_command: "{{ item }}"
+      args:
+        chdir: C:\Zabbix\bin\
+      with_items:
+        - zabbix_agentd.exe -i -c C:\Zabbix\conf\zabbix_agentd.conf 
+        - zabbix_agentd.exe -s -c C:\Zabbix\conf\zabbix_agentd.conf
+
+    - name: Removendo arquivo download
+      win_file:
+        path: C:\Zabbix\zabbix_agents.zip
+        state: absent

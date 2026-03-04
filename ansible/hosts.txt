@@ -1,0 +1,18 @@
+# Grupo de servidores de produção
+[producao]
+srv-loki-01 ansible_host=192.168.1.10
+srv-loki-02 ansible_host=192.168.1.11
+
+# Grupo de servidores de banco de dados
+[databases]
+db-sql-01   ansible_host=10.0.0.50
+db-sql-02   ansible_host=10.0.0.51
+
+# Você também pode criar grupos de grupos
+[infra:children]
+producao
+databases
+
+# Variáveis específicas para um host (opcional)
+[producao:vars]
+ansible_user=admin_user
